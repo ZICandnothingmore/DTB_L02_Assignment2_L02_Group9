@@ -1,0 +1,653 @@
+-- 1
+DROP PROCEDURE IF EXISTS sp_InsertBaiNop;
+DELIMITER $$
+
+CREATE PROCEDURE sp_InsertBaiNop(
+    IN p_MaBaiNop VARCHAR(20),
+    IN p_MaBaiTap VARCHAR(20),
+    IN p_MaSoTaiKhoanSV VARCHAR(20),
+    IN p_MaTaiLieu VARCHAR(20),
+    IN p_DiemSo DECIMAL(5,2),
+    IN p_ThoiGianThucHienThucTe INT,
+    IN p_ThoiGianNopBai DATETIME,
+    IN p_TrangThai ENUM('DungHan','TreHan')
+)
+BEGIN
+    DECLARE v_DiemToiDa DECIMAL(5,2);
+    DECLARE v_exists INT DEFAULT 0;
+
+    -- 1. Validate mã bài nộp
+    IF p_MaBaiNop IS NULL OR TRIM(p_MaBaiNop) = '' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã bài nộp không được để trống.';
+    END IF;
+
+    SELECT COUNT(*) INTO v_exists
+    FROM BaiNop
+    WHERE MaBaiNop = p_MaBaiNop;
+
+    IF v_exists > 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã bài nộp đã tồn tại.';
+    END IF;
+
+    -- 2. Validate bài tập tồn tại
+    SELECT COUNT(*) INTO v_exists
+    FROM BaiTap
+    WHERE MaBaiTap = p_MaBaiTap;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã bài tập không tồn tại.';
+    END IF;
+
+    -- 3. Validate sinh viên tồn tại
+    SELECT COUNT(*) INTO v_exists
+    FROM SinhVien
+    WHERE MaSoTaiKhoan = p_MaSoTaiKhoanSV;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã sinh viên không tồn tại.';
+    END IF;
+
+    -- 4. Validate tài liệu tồn tại
+    SELECT COUNT(*) INTO v_exists
+    FROM TaiLieu
+    WHERE MaTaiLieu = p_MaTaiLieu;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã tài liệu không tồn tại.';
+    END IF;
+
+    -- 5. Validate tài liệu chưa gắn cho bài nộp khác
+    SELECT COUNT(*) INTO v_exists
+    FROM BaiNop
+    WHERE MaTaiLieu = p_MaTaiLieu;
+
+    IF v_exists > 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Tài liệu này đã được dùng cho một bài nộp khác.';
+    END IF;
+
+    -- 6. Validate thời gian thực hiện
+    IF p_ThoiGianThucHienThucTe <= 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Thời gian thực hiện thực tế phải lớn hơn 0.';
+    END IF;
+
+    -- 7. Validate điểm số
+    SELECT DiemToiDa INTO v_DiemToiDa
+    FROM BaiTap
+    WHERE MaBaiTap = p_MaBaiTap;
+
+    IF p_DiemSo IS NOT NULL AND (p_DiemSo < 0 OR p_DiemSo > v_DiemToiDa) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Điểm số phải nằm trong khoảng từ 0 đến điểm tối đa của bài tập.';
+    END IF;
+
+    -- 8. Insert
+    INSERT INTO BaiNop(
+        MaBaiNop, MaBaiTap, MaSoTaiKhoanSV, MaTaiLieu,
+        DiemSo, ThoiGianThucHienThucTe, ThoiGianNopBai, TrangThai
+    )
+    VALUES(
+        p_MaBaiNop, p_MaBaiTap, p_MaSoTaiKhoanSV, p_MaTaiLieu,
+        p_DiemSo, p_ThoiGianThucHienThucTe, p_ThoiGianNopBai, p_TrangThai
+    );
+END $$
+
+DELIMITER ;
+
+DROP PROCEDURE IF EXISTS sp_UpdateBaiNop;
+DELIMITER $$
+
+CREATE PROCEDURE sp_UpdateBaiNop(
+    IN p_MaBaiNop VARCHAR(20),
+    IN p_MaTaiLieu VARCHAR(20),
+    IN p_DiemSo DECIMAL(5,2),
+    IN p_ThoiGianThucHienThucTe INT,
+    IN p_ThoiGianNopBai DATETIME,
+    IN p_TrangThai ENUM('DungHan','TreHan')
+)
+BEGIN
+    DECLARE v_exists INT DEFAULT 0;
+    DECLARE v_MaBaiTap VARCHAR(20);
+    DECLARE v_DiemToiDa DECIMAL(5,2);
+
+    -- 1. Bài nộp phải tồn tại
+    SELECT COUNT(*) INTO v_exists
+    FROM BaiNop
+    WHERE MaBaiNop = p_MaBaiNop;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã bài nộp không tồn tại.';
+    END IF;
+
+    -- 2. Tài liệu mới phải tồn tại
+    SELECT COUNT(*) INTO v_exists
+    FROM TaiLieu
+    WHERE MaTaiLieu = p_MaTaiLieu;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã tài liệu không tồn tại.';
+    END IF;
+
+    -- 3. Tài liệu mới chưa được dùng cho bài nộp khác
+    SELECT COUNT(*) INTO v_exists
+    FROM BaiNop
+    WHERE MaTaiLieu = p_MaTaiLieu
+      AND MaBaiNop <> p_MaBaiNop;
+
+    IF v_exists > 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Tài liệu này đã được dùng cho một bài nộp khác.';
+    END IF;
+
+    -- 4. Thời gian thực hiện
+    IF p_ThoiGianThucHienThucTe <= 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Thời gian thực hiện thực tế phải lớn hơn 0.';
+    END IF;
+
+    -- 5. Điểm số phải hợp lệ
+    SELECT MaBaiTap INTO v_MaBaiTap
+    FROM BaiNop
+    WHERE MaBaiNop = p_MaBaiNop;
+
+    SELECT DiemToiDa INTO v_DiemToiDa
+    FROM BaiTap
+    WHERE MaBaiTap = v_MaBaiTap;
+
+    IF p_DiemSo IS NOT NULL AND (p_DiemSo < 0 OR p_DiemSo > v_DiemToiDa) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Điểm số phải nằm trong khoảng từ 0 đến điểm tối đa của bài tập.';
+    END IF;
+
+    -- 6. Update
+    UPDATE BaiNop
+    SET MaTaiLieu = p_MaTaiLieu,
+        DiemSo = p_DiemSo,
+        ThoiGianThucHienThucTe = p_ThoiGianThucHienThucTe,
+        ThoiGianNopBai = p_ThoiGianNopBai,
+        TrangThai = p_TrangThai
+    WHERE MaBaiNop = p_MaBaiNop;
+END $$
+
+DELIMITER ;
+
+DROP PROCEDURE IF EXISTS sp_DeleteBaiNop;
+DELIMITER $$
+
+CREATE PROCEDURE sp_DeleteBaiNop(
+    IN p_MaBaiNop VARCHAR(20)
+)
+BEGIN
+    DECLARE v_exists INT DEFAULT 0;
+    DECLARE v_DiemSo DECIMAL(5,2);
+
+    -- 1. Bài nộp phải tồn tại
+    SELECT COUNT(*) INTO v_exists
+    FROM BaiNop
+    WHERE MaBaiNop = p_MaBaiNop;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Mã bài nộp không tồn tại.';
+    END IF;
+
+    -- 2. Không cho xóa nếu đã chấm điểm
+    SELECT DiemSo INTO v_DiemSo
+    FROM BaiNop
+    WHERE MaBaiNop = p_MaBaiNop;
+
+    IF v_DiemSo IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi: Không thể xóa bài nộp đã được chấm điểm.';
+    END IF;
+
+    -- 3. Delete
+    DELETE FROM BaiNop
+    WHERE MaBaiNop = p_MaBaiNop;
+END $$
+
+DELIMITER ;
+
+-- KHÔNG THỂ INSERT VÌ KHÔNG TỒN TẠI TÀI LIỆU TƯƠNG ỨNG
+CALL sp_InsertBaiNop(
+    'BN100',
+    'BT001',
+    'U001',
+    'TL999',
+    8.50,
+    100,
+    '2026-04-22 20:00:00',
+    'DungHan'
+);
+
+-- KHÔNG THỂ UPDATE VÌ ĐIỂM NẰM NGOÀI RANGE
+CALL sp_UpdateBaiNop(
+    'BN001',
+    'TL006',
+    100.00,
+    120,
+    '2026-04-20 20:05:00',
+    'DungHan'
+);
+
+-- DELETE sai vì bài nộp đã có điểm
+CALL sp_DeleteBaiNop('BN001');
+
+
+-- 2
+-- TRIGGER 'BEFORE INSERT'
+DROP TRIGGER IF EXISTS trg_Check_BaiNop_Insert;
+DELIMITER $$
+
+CREATE TRIGGER trg_Check_BaiNop_Insert
+BEFORE INSERT ON BaiNop
+FOR EACH ROW
+BEGIN
+    DECLARE v_MaSoLop VARCHAR(20);
+    DECLARE v_exists INT DEFAULT 0;
+
+    -- Lấy lớp của bài tập
+    SELECT MaSoLop INTO v_MaSoLop
+    FROM BaiTap
+    WHERE MaBaiTap = NEW.MaBaiTap;
+
+    -- Kiểm tra sinh viên có thuộc lớp đó không
+    SELECT COUNT(*) INTO v_exists
+    FROM SinhVien_Lop
+    WHERE MaSoTaiKhoanSV = NEW.MaSoTaiKhoanSV
+      AND MaSoLop = v_MaSoLop;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi nghiệp vụ: Sinh viên chỉ được nộp bài tập thuộc lớp mà mình đã tham gia.';
+    END IF;
+END $$
+
+DELIMITER ;
+
+-- TRIGGER 'BEFORE UPDATE'
+DROP TRIGGER IF EXISTS trg_Check_BaiNop_Update;
+DELIMITER $$
+
+CREATE TRIGGER trg_Check_BaiNop_Update
+BEFORE UPDATE ON BaiNop
+FOR EACH ROW
+BEGIN
+    DECLARE v_MaSoLop VARCHAR(20);
+    DECLARE v_exists INT DEFAULT 0;
+
+    -- Lấy lớp của bài tập mới
+    SELECT MaSoLop INTO v_MaSoLop
+    FROM BaiTap
+    WHERE MaBaiTap = NEW.MaBaiTap;
+
+    -- Kiểm tra sinh viên có thuộc lớp đó không
+    SELECT COUNT(*) INTO v_exists
+    FROM SinhVien_Lop
+    WHERE MaSoTaiKhoanSV = NEW.MaSoTaiKhoanSV
+      AND MaSoLop = v_MaSoLop;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Lỗi nghiệp vụ: Sinh viên chỉ được nộp bài tập thuộc lớp mà mình đã tham gia.';
+    END IF;
+END $$
+
+DELIMITER ;
+
+-- CASE ĐÚNG:
+-- Sinh viên U001 thuộc L001, bài tập BT001 cũng thuộc L001
+INSERT INTO TaiLieu
+VALUES ('TL200', 'nop_dung.zip', 'zip', NOW(), 1.5, 'U001', 'KH001', NULL, NULL);
+
+CALL sp_InsertBaiNop(
+    'BN200',
+    'BT001',
+    'U001',
+    'TL200',
+    8.00,
+    90,
+    NOW(),
+    'DungHan'
+);
+
+
+-- Case sai:
+-- U001 thuộc L001, nhưng lại nộp BT002 thuộc L002
+INSERT INTO TaiLieu
+VALUES ('TL201', 'nop_sai.zip', 'zip', NOW(), 1.5, 'U001', 'KH001', NULL, NULL);
+
+CALL sp_InsertBaiNop(
+    'BN201',
+    'BT002',
+    'U001',
+    'TL201',
+    8.00,
+    90,
+    NOW(),
+    'DungHan'
+);
+
+
+-- 3
+USE LMS_Group9;
+
+-- 1. Trigger sau khi INSERT bài đăng
+DELIMITER //
+CREATE TRIGGER trg_AfterInsert_BaiDang
+AFTER INSERT ON BaiDang
+FOR EACH ROW
+BEGIN
+    UPDATE DienDan 
+    SET TongSoBaiDang = (SELECT COUNT(*) FROM BaiDang WHERE MaDienDan = NEW.MaDienDan)
+    WHERE MaDienDan = NEW.MaDienDan;
+END //
+
+-- 2. Trigger sau khi DELETE bài đăng
+CREATE TRIGGER trg_AfterDelete_BaiDang
+AFTER DELETE ON BaiDang
+FOR EACH ROW
+BEGIN
+    UPDATE DienDan 
+    SET TongSoBaiDang = (SELECT COUNT(*) FROM BaiDang WHERE MaDienDan = OLD.MaDienDan)
+    WHERE MaDienDan = OLD.MaDienDan;
+END //
+
+-- 3. Trigger sau khi UPDATE (di chuyển bài đăng giữa các diễn đàn)
+CREATE TRIGGER trg_AfterUpdate_BaiDang
+AFTER UPDATE ON BaiDang
+FOR EACH ROW
+BEGIN
+    IF OLD.MaDienDan <> NEW.MaDienDan THEN
+        -- Cập nhật diễn đàn cũ
+        UPDATE DienDan 
+        SET TongSoBaiDang = (SELECT COUNT(*) FROM BaiDang WHERE MaDienDan = OLD.MaDienDan)
+        WHERE MaDienDan = OLD.MaDienDan;
+        -- Cập nhật diễn đàn mới
+        UPDATE DienDan 
+        SET TongSoBaiDang = (SELECT COUNT(*) FROM BaiDang WHERE MaDienDan = NEW.MaDienDan)
+        WHERE MaDienDan = NEW.MaDienDan;
+    END IF;
+END //
+DELIMITER ;
+
+-- 4
+-- =====================================================
+-- 2.3 STORED PROCEDURES
+-- =====================================================
+
+-- =========================================
+-- Procedure 1: Danh sách sinh viên theo khoa
+-- =========================================
+DELIMITER $$
+
+CREATE PROCEDURE sp_DanhSachSinhVienTheoKhoa(
+    IN p_Khoa VARCHAR(100)
+)
+BEGIN
+    SELECT 
+        nd.MaSoTaiKhoan,
+        nd.HoVaTen,
+        nd.Email,
+        sv.KhoaChuyenNganh,
+        sv.NienKhoa
+    FROM NguoiDung nd
+    JOIN SinhVien sv 
+        ON nd.MaSoTaiKhoan = sv.MaSoTaiKhoan
+    WHERE sv.KhoaChuyenNganh = p_Khoa
+    ORDER BY nd.HoVaTen ASC;
+END $$
+
+DELIMITER ;
+
+-- =========================================
+-- Procedure 2: Thống kê bài nộp theo khóa học
+-- =========================================
+DELIMITER $$
+
+CREATE PROCEDURE sp_ThongKeBaiNopTheoKhoaHoc(
+    IN p_TenKhoaHoc VARCHAR(100),
+    IN p_MinBaiNop INT
+)
+BEGIN
+    SELECT 
+        kh.MaKhoaHoc,
+        kh.TenKhoaHoc,
+        COUNT(bn.MaBaiNop) AS SoLuongBaiNop,
+        AVG(bn.DiemSo) AS DiemTrungBinh,
+        SUM(CASE 
+                WHEN bn.TrangThai = 'TreHan' THEN 1 
+                ELSE 0 
+            END) AS SoBaiTreHan
+    FROM KhoaHoc kh
+    JOIN Lop l 
+        ON kh.MaKhoaHoc = l.MaKhoaHoc
+    JOIN BaiTap bt 
+        ON l.MaSoLop = bt.MaSoLop
+    JOIN BaiNop bn 
+        ON bt.MaBaiTap = bn.MaBaiTap
+    WHERE kh.TenKhoaHoc LIKE CONCAT('%', p_TenKhoaHoc, '%')
+    GROUP BY kh.MaKhoaHoc, kh.TenKhoaHoc
+    HAVING COUNT(bn.MaBaiNop) >= p_MinBaiNop
+    ORDER BY SoLuongBaiNop DESC;
+END $$
+
+DELIMITER ;
+
+-- =====================================================
+-- TEST 1
+-- =====================================================
+
+CALL sp_DanhSachSinhVienTheoKhoa('Khoa hoc may tinh');
+
+-- =====================================================
+-- TEST 2
+-- =====================================================
+
+CALL sp_ThongKeBaiNopTheoKhoaHoc('du lieu', 1);
+
+-- 5
+-- =====================================================
+-- 2.4 FUNCTIONS
+-- =====================================================
+
+-- =========================================
+-- Function 1: Tính tổng điểm các bài nộp của sinh viên
+-- =========================================
+DELIMITER $$
+
+CREATE FUNCTION fn_TongDiemSinhVien(
+    p_MaSV VARCHAR(20)
+)
+RETURNS DECIMAL(10,2)
+DETERMINISTIC
+BEGIN
+    DECLARE done INT DEFAULT FALSE;
+    DECLARE v_diem DECIMAL(5,2);
+    DECLARE total DECIMAL(10,2) DEFAULT 0;
+
+    -- kiểm tra input
+    IF p_MaSV IS NULL OR p_MaSV = '' THEN
+        RETURN -1;
+    END IF;
+
+    -- cursor lấy điểm
+    DECLARE cur CURSOR FOR
+        SELECT DiemSo
+        FROM BaiNop
+        WHERE MaSoTaiKhoanSV = p_MaSV;
+
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
+
+    OPEN cur;
+
+    read_loop: LOOP
+        FETCH cur INTO v_diem;
+        IF done THEN
+            LEAVE read_loop;
+        END IF;
+
+        IF v_diem IS NOT NULL THEN
+            SET total = total + v_diem;
+        END IF;
+    END LOOP;
+
+    CLOSE cur;
+
+    RETURN total;
+END $$
+
+DELIMITER ;
+
+-- =========================================
+-- Function 2: Tính điểm trung bình của sinh viên
+-- =========================================
+DELIMITER $$
+
+CREATE FUNCTION fn_TinhDiemTrungBinhSinhVien(
+    p_MaSV VARCHAR(20)
+)
+RETURNS DECIMAL(5,2)
+DETERMINISTIC
+BEGIN
+    DECLARE done INT DEFAULT FALSE;
+    DECLARE v_diem DECIMAL(5,2);
+    DECLARE total DECIMAL(10,2) DEFAULT 0;
+    DECLARE countBT INT DEFAULT 0;
+
+    -- validate input
+    IF p_MaSV IS NULL OR p_MaSV = '' THEN
+        RETURN -1;
+    END IF;
+
+    -- cursor lấy điểm bài nộp
+    DECLARE cur CURSOR FOR
+        SELECT DiemSo
+        FROM BaiNop
+        WHERE MaSoTaiKhoanSV = p_MaSV;
+
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
+
+    OPEN cur;
+
+    read_loop: LOOP
+        FETCH cur INTO v_diem;
+        IF done THEN
+            LEAVE read_loop;
+        END IF;
+
+        IF v_diem IS NOT NULL THEN
+            SET total = total + v_diem;
+            SET countBT = countBT + 1;
+        END IF;
+    END LOOP;
+
+    CLOSE cur;
+
+    -- tránh chia cho 0
+    IF countBT = 0 THEN
+        RETURN 0;
+    END IF;
+
+    RETURN total / countBT;
+END $$
+
+DELIMITER ;
+
+-- =====================================================
+-- TRIGGER: Kiểm tra nộp bài trễ hạn
+-- =====================================================
+DELIMITER $$
+
+CREATE TRIGGER trg_CheckTreHan
+BEFORE INSERT ON BaiNop
+FOR EACH ROW
+BEGIN
+    DECLARE deadline DATETIME;
+
+    SELECT ThoiHanLamBai INTO deadline
+    FROM BaiTap
+    WHERE MaBaiTap = NEW.MaBaiTap;
+
+    IF NEW.ThoiGianNopBai > deadline THEN
+        SET NEW.TrangThai = 'TreHan';
+    ELSE
+        SET NEW.TrangThai = 'DungHan';
+    END IF;
+END $$
+
+DELIMITER ;
+
+-- =====================================================
+-- TEST FUNCTION - CASE 1: Sinh viên có bài nộp
+-- =====================================================
+
+-- Tổng điểm
+SELECT 
+    'U001' AS MaSV,
+    fn_TongDiemSinhVien('U001') AS TongDiem;
+
+-- Điểm trung bình
+SELECT 
+    'U001' AS MaSV,
+    fn_TinhDiemTrungBinhSinhVien('U001') AS GPA;
+	
+-- =====================================================
+-- TEST FUNCTION - CASE 2: Không có dữ liệu
+-- =====================================================
+
+INSERT INTO NguoiDung VALUES 
+('U100', 'testsv', 'pass', 'test@gmail.com', 'Test SV', 'Student', '2026-01-01', NULL, 'Active');
+
+INSERT INTO SinhVien VALUES 
+('U100', '2022', 'Khoa hoc may tinh');
+
+-- Test
+SELECT fn_TongDiemSinhVien('U100') AS TongDiem;
+SELECT fn_TinhDiemTrungBinhSinhVien('U100') AS GPA;
+
+-- =====================================================
+-- TEST FUNCTION - CASE 3: Input lỗi
+-- =====================================================
+
+SELECT fn_TongDiemSinhVien(NULL) AS Test1;
+SELECT fn_TinhDiemTrungBinhSinhVien('') AS Test2;
+
+-- =====================================================
+-- TEST FUNCTION - CASE 4: Nhiều bài nộp
+-- =====================================================
+
+-- Tạo tài liệu mới (không trùng)
+INSERT INTO TaiLieu VALUES 
+('TL100', 'Test2.zip', 'zip', NOW(), 2.0, 'U001', NULL, NULL, NULL);
+
+INSERT INTO TaiLieu VALUES 
+('TL101', 'Test3.zip', 'zip', NOW(), 2.0, 'U001', NULL, NULL, NULL);
+
+-- Insert bài nộp
+INSERT INTO BaiNop 
+VALUES ('BN100', 'BT001', 'U001', 'TL100', 7.00, 100, '2026-04-21 20:00:00', 'DungHan');
+
+INSERT INTO BaiNop 
+VALUES ('BN101', 'BT001', 'U001', 'TL101', 9.00, 100, '2026-04-22 20:00:00', 'DungHan');
+
+-- Test lại
+SELECT fn_TongDiemSinhVien('U001') AS TongDiemMoi;
+SELECT fn_TinhDiemTrungBinhSinhVien('U001') AS GPAMoi;
+
+-- TEST TRIGGER
+INSERT INTO TaiLieu VALUES 
+('TL999', 'Test.zip', 'zip', NOW(), 2.0, 'U001', NULL, NULL, NULL);
+
+INSERT INTO BaiNop 
+VALUES ('BN999', 'BT001', 'U001', 'TL999', 8.0, 100, '2026-05-01 10:00:00', NULL);
+
+SELECT MaBaiNop, TrangThai FROM BaiNop WHERE MaBaiNop = 'BN999';
